@@ -41,6 +41,8 @@ def get_store(path, check=True, print_warnings=False):
             if "is not a Git SCM working copy" not in str(e):
                 raise
             pass
+        except PermissionError:
+            pass
 
     if not store:
         if check:
