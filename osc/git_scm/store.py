@@ -165,20 +165,26 @@ class LocalGitStore:
 
         for fn in project_files:
             path = os.path.join(self._git.topdir, fn)
-            if os.path.exists(path):
-                self._type = "project"
-                break
+            try:
+                if os.path.exists(path):
+                    self._type = "project"
+                    break
+            except OSError:
+                pass
 
         if self.type == "project":
             manifest_path = os.path.join(self._git.topdir, "_manifest")
             subdirs_path = os.path.join(self._git.topdir, "_subdirs")
 
-            if os.path.exists(manifest_path):
-                self.manifest = Manifest.from_file(manifest_path)
-            elif os.path.exists(subdirs_path):
-                self.manifest = Subdirs.from_file(subdirs_path)
-            else:
-                # empty manifest considers all top-level directories as packages
+            try:
+                if os.path.exists(manifest_path):
+                    self.manifest = Manifest.from_file(manifest_path)
+                elif os.path.exists(subdirs_path):
+                    self.manifest = Subdirs.from_file(subdirs_path)
+                else:
+                    # empty manifest considers all top-level directories as packages
+                    self.manifest = Manifest({})
+            except (OSError, oscerr.OscBaseError):
                 self.manifest = Manifest({})
 
             if self._git.topdir != self.abspath:
@@ -195,7 +201,7 @@ class LocalGitStore:
                     store = Store(os.path.join(self.topdir, ".."))
                     store.assert_is_project()
                     self.project_store = store
-                except oscerr.NoWorkingCopy:
+                except (oscerr.NoWorkingCopy, OSError):
                     pass
 
             if not self.project_store:
@@ -204,7 +210,7 @@ class LocalGitStore:
                     store = GitStore(os.path.join(self.topdir, ".."), check=False)
                     if store.type == "project":
                         self.project_store = store
-                except oscerr.NoWorkingCopy:
+                except (oscerr.NoWorkingCopy, OSError):
                     pass
 
         elif self.type == "project":
@@ -213,7 +219,7 @@ class LocalGitStore:
                 store = Store(self.topdir)
                 store.assert_is_project()
                 self.project_store = store
-            except oscerr.NoWorkingCopy:
+            except (oscerr.NoWorkingCopy, OSError):
                 pass
 
     @property
@@ -254,6 +260,11 @@ class LocalGitStore:
         try:
             with self._lock():
                 return Meta.from_file(path)
+        except PermissionError:
+            try:
+                return Meta.from_file(path)
+            except (FileNotFoundError, PermissionError):
+                return Meta()
         except FileNotFoundError:
             return Meta()
 
@@ -452,11 +463,18 @@ class LocalGitStore:
 
     def cache_read_file(self, filename: str, *, branch: Optional[str] = None) -> Optional[bytes]:
         path = self.cache_get_path(filename, branch=branch)
-        with self._lock():
+        try:
+            with self._lock():
+                try:
+                    with open(path, "rb") as f:
+                        return f.read()
+                except FileNotFoundError:
+                    return None
+        except PermissionError:
             try:
                 with open(path, "rb") as f:
                     return f.read()
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 return None
 
     def cache_write_file(self, filename: str, data: bytes, *, branch: Optional[str] = None):
@@ -583,9 +601,12 @@ class GitStore(LocalGitStore):
         # project.build file in the project
         if result is None and self.is_project and field_name == "project":
             path = os.path.join(self.topdir, "project.build")
-            if os.path.exists(path):
-                with open(path, "r", encoding="utf-8") as f:
-                    result = f.read().strip() or None
+            try:
+                if os.path.exists(path):
+                    with open(path, "r", encoding="utf-8") as f:
+                        result = f.read().strip() or None
+            except OSError:
+                pass
 
         # package = directory name; package must be part of a project checkout
         if result is None and self.is_package and self.project_store is not None and field_name == "package":
