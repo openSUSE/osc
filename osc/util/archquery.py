@@ -146,8 +146,8 @@ class ArchQuery(packagequery.PackageQuery, packagequery.PackageQueryResult):
     @staticmethod
     def rpmvercmp(ver1, ver2):
         """
-        implementation of RPM's version comparison algorithm
-        (as described in lib/rpmvercmp.c)
+        Implementation of pacman/libalpm's version comparison algorithm
+        (as described in lib/libalpm/version.c).
         """
         if ver1 == ver2:
             return 0
@@ -156,12 +156,18 @@ class ArchQuery(packagequery.PackageQuery, packagequery.PackageQueryResult):
         elif ver2 is None:
             return 1
         res = 0
-        while res == 0:
-            # remove all leading non alphanumeric chars
-            ver1 = re.sub(b'^[^a-zA-Z0-9]*', b'', ver1)
-            ver2 = re.sub(b'^[^a-zA-Z0-9]*', b'', ver2)
-            if not (len(ver1) and len(ver2)):
+        while res == 0 and ver1 and ver2:
+            # skip leading non-alphanumeric chars and track separator lengths
+            m1 = re.match(b'^([^a-zA-Z0-9]*)', ver1)
+            m2 = re.match(b'^([^a-zA-Z0-9]*)', ver2)
+            sep1 = len(m1.group(1))
+            sep2 = len(m2.group(1))
+            ver1 = ver1[sep1:]
+            ver2 = ver2[sep2:]
+            if not (ver1 and ver2):
                 break
+            if sep1 != sep2:
+                return -1 if sep1 < sep2 else 1
             # check if we have a digits segment
             mo1 = re.match(br'(\d+)', ver1)
             mo2 = re.match(br'(\d+)', ver2)
@@ -192,7 +198,13 @@ class ArchQuery(packagequery.PackageQuery, packagequery.PackageQueryResult):
             return 1
         elif res < 0:
             return -1
-        return packagequery.cmp(ver1, ver2)
+        if not ver1 and not ver2:
+            return 0
+        # Remaining alpha segment is older than empty (pre-release < release);
+        # remaining separator or numeric segment is newer than empty.
+        if (not ver1 and not ver2[:1].isalpha()) or ver1[:1].isalpha():
+            return -1
+        return 1
 
     @staticmethod
     def filename(name, epoch, version, release, arch):
