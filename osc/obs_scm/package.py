@@ -434,13 +434,33 @@ class Package:
         http_DELETE(u)
 
     @fail_if_git()
-    def put_source_file(self, n, tdir, copy_only=False):
+    def put_source_file(self, n, tdir, copy_only=False, expected_md5=None):
+        from ..core import dgst
         from ..core import http_PUT
         from ..core import makeurl
 
         query = {"rev": "repository"}
         tfilename = os.path.join(tdir, n)
-        shutil.copyfile(os.path.join(self.dir, n), tfilename)
+        try:
+            shutil.copyfile(os.path.join(self.dir, n), tfilename)
+        except FileNotFoundError as exc:
+            if expected_md5 is not None:
+                raise oscerr.PackageError(
+                    self.prjname,
+                    self.name,
+                    f"file '{n}' was removed during osc commit, aborting. Please run osc commit again.",
+                ) from exc
+            raise
+        if expected_md5 is not None and dgst(tfilename) != expected_md5:
+            try:
+                os.unlink(tfilename)
+            except OSError:
+                pass
+            raise oscerr.PackageError(
+                self.prjname,
+                self.name,
+                f"file '{n}' was modified during osc commit, aborting. Please run osc commit again.",
+            )
         # escaping '+' in the URL path (note: not in the URL query string) is
         # only a workaround for ruby on rails, which swallows it otherwise
         if not copy_only:
@@ -644,7 +664,7 @@ class Package:
                 for filename in send[:]:
                     sys.stdout.write('.')
                     sys.stdout.flush()
-                    self.put_source_file(filename, tdir)
+                    self.put_source_file(filename, tdir, expected_md5=todo_send.get(filename))
                     send.remove(filename)
                 tries -= 1
                 sfilelist = self.__send_commitlog(msg, filelist)
@@ -655,7 +675,7 @@ class Package:
                                                   % (ET.tostring(filelist, encoding=ET_ENCODING), ET.tostring(sfilelist, encoding=ET_ENCODING)))
             # these files already exist on the server
             for filename in real_send:
-                self.put_source_file(filename, tdir, copy_only=True)
+                self.put_source_file(filename, tdir, copy_only=True, expected_md5=todo_send.get(filename))
             # update store with the committed files
             self.__commit_update_store(tdir)
         finally:

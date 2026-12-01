@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from xml.etree import ElementTree as ET
 
@@ -370,6 +371,103 @@ class TestCommit(OscTestCase):
         self.assertEqual(sys.stdout.getvalue(), exp)
         self._check_status(p, 'add', '!')
         self._check_status(p, 'bar', ' ')
+
+    def _run_commit_with_put_hook(self, pkg, on_put):
+        self._change_to_pkg(pkg)
+        p = osc.core.Package('.')
+        orig_http_put = osc.core.http_PUT
+
+        def hooked_http_put(*args, **kwargs):
+            result = orig_http_put(*args, **kwargs)
+            on_put()
+            return result
+
+        with patch('osc.core.http_PUT', side_effect=hooked_http_put):
+            p.commit()
+        return p
+
+    @GET('http://localhost/source/osctest/multiple?rev=latest', file='testMultiple_filesremote')
+    @POST('http://localhost/source/osctest/multiple?cmd=getprojectservices',
+          exp='', text='<services />')
+    @POST('http://localhost/source/osctest/multiple?comment=&cmd=commitfilelist&user=Admin&withvalidate=1',
+          file='testMultiple_missingfilelist', expfile='testMultiple_lfilelist')
+    @PUT('http://localhost/source/osctest/multiple/nochange?rev=repository', exp='This file did change.\n', text=rev_dummy)
+    def test_file_modified_during_commit(self):
+        """abort cleanly if a file is modified externally during commit"""
+        self._change_to_pkg('multiple')
+        with open(os.path.join('.osc', '_files')) as f:
+            orig_files = f.read()
+
+        def modify_add():
+            with open('add', 'w') as f:
+                f.write('modified during commit\n')
+
+        with self.assertRaises(osc.oscerr.PackageError) as cm:
+            self._run_commit_with_put_hook('multiple', modify_add)
+
+        self.assertEqual(
+            str(cm.exception),
+            "PackageError: osctest/multiple: file 'add' was modified during osc commit, aborting. "
+            "Please run osc commit again.",
+        )
+        self.assertFalse(os.path.exists(os.path.join('.osc', '_in_commit')))
+        self.assertFileContentEqual(os.path.join('.osc', '_files'), orig_files)
+        p = osc.core.Package('.')
+        self._check_status(p, 'nochange', 'M')
+        self._check_status(p, 'add', 'A')
+        self._check_status(p, 'add2', 'A')
+
+    @GET('http://localhost/source/osctest/multiple?rev=latest', file='testMultiple_filesremote')
+    @POST('http://localhost/source/osctest/multiple?cmd=getprojectservices',
+          exp='', text='<services />')
+    @POST('http://localhost/source/osctest/multiple?comment=&cmd=commitfilelist&user=Admin&withvalidate=1',
+          file='testMultiple_missingfilelist', expfile='testMultiple_lfilelist')
+    @PUT('http://localhost/source/osctest/multiple/nochange?rev=repository', exp='This file did change.\n', text=rev_dummy)
+    def test_file_removed_during_commit(self):
+        """abort cleanly if a file is removed externally during commit"""
+        self._change_to_pkg('multiple')
+        with open(os.path.join('.osc', '_files')) as f:
+            orig_files = f.read()
+
+        with self.assertRaises(osc.oscerr.PackageError) as cm:
+            self._run_commit_with_put_hook('multiple', lambda: os.unlink('add'))
+
+        self.assertEqual(
+            str(cm.exception),
+            "PackageError: osctest/multiple: file 'add' was removed during osc commit, aborting. "
+            "Please run osc commit again.",
+        )
+        self.assertFalse(os.path.exists(os.path.join('.osc', '_in_commit')))
+        self.assertFileContentEqual(os.path.join('.osc', '_files'), orig_files)
+        p = osc.core.Package('.')
+        self._check_status(p, 'nochange', 'M')
+        self._check_status(p, 'add', '!')
+        self._check_status(p, 'add2', 'A')
+
+    @GET('http://localhost/source/osctest/simple?rev=latest', file='testSimple_filesremote')
+    @POST('http://localhost/source/osctest/simple?cmd=getprojectservices',
+          exp='', text='<services />')
+    @POST('http://localhost/source/osctest/simple?comment=&cmd=commitfilelist&user=Admin&withvalidate=1',
+          file='testSimple_missingfilelist', expfile='testSimple_lfilelist')
+    @PUT('http://localhost/source/osctest/simple/nochange?rev=repository',
+         exp='This file didn\'t change but\nis modified.\n', text=rev_dummy)
+    @POST('http://localhost/source/osctest/simple?comment=&cmd=commitfilelist&user=Admin',
+          file='testSimple_cfilesremote', expfile='testSimple_lfilelist')
+    @GET('http://localhost/request?view=collection&project=osctest&package=simple&states=new%2Creview', file='testOpenRequests')
+    def test_file_modified_during_upload_keeps_snapshot(self):
+        """commit pre-edit snapshot if a file is edited while its own upload is in progress"""
+        def modify_nochange():
+            with open('nochange', 'w') as f:
+                f.write('edited while uploading\n')
+
+        p = self._run_commit_with_put_hook('simple', modify_nochange)
+        self._check_digests('testSimple_cfilesremote')
+        self.assertFileContentEqual(
+            os.path.join('.osc', 'sources', 'nochange'),
+            'This file didn\'t change but\nis modified.\n',
+        )
+        self.assertFileContentEqual('nochange', 'edited while uploading\n')
+        self._check_status(p, 'nochange', 'M')
 
 
 if __name__ == '__main__':
