@@ -43,14 +43,19 @@ class Meta(BaseModel):
 
 
 class Lock:
-    def __init__(self, path: str):
+    def __init__(self, path: str, *, readonly: bool = False):
         self.path = os.path.abspath(path)
+        self.readonly = readonly
         self.handle = None
 
     def __enter__(self):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self.handle = open(self.path, "w")
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            self.handle = open(self.path, "w")
+            fcntl.flock(self.handle, fcntl.LOCK_EX)
+        except PermissionError:
+            if not self.readonly:
+                raise
 
     def __exit__(self, type, value, traceback):
         if self.handle:
@@ -195,7 +200,7 @@ class LocalGitStore:
                     store = Store(os.path.join(self.topdir, ".."))
                     store.assert_is_project()
                     self.project_store = store
-                except oscerr.NoWorkingCopy:
+                except (oscerr.NoWorkingCopy, PermissionError):
                     pass
 
             if not self.project_store:
@@ -204,7 +209,7 @@ class LocalGitStore:
                     store = GitStore(os.path.join(self.topdir, ".."), check=False)
                     if store.type == "project":
                         self.project_store = store
-                except oscerr.NoWorkingCopy:
+                except (oscerr.NoWorkingCopy, PermissionError):
                     pass
 
         elif self.type == "project":
@@ -213,7 +218,7 @@ class LocalGitStore:
                 store = Store(self.topdir)
                 store.assert_is_project()
                 self.project_store = store
-            except oscerr.NoWorkingCopy:
+            except (oscerr.NoWorkingCopy, PermissionError):
                 pass
 
     @property
@@ -239,8 +244,8 @@ class LocalGitStore:
         result = os.path.join(result, branch, *path)
         return result
 
-    def _lock(self):
-        return Lock(self._get_path([".lock"]))
+    def _lock(self, *, readonly: bool = False):
+        return Lock(self._get_path([".lock"]), readonly=readonly)
 
     def _delete_meta(self, *, branch: Optional[str] = None):
         path = self._get_path(["meta.json"], branch=branch)
@@ -252,9 +257,9 @@ class LocalGitStore:
     def _read_meta(self, *, branch: Optional[str] = None) -> Meta:
         path = self._get_path(["meta.json"], branch=branch)
         try:
-            with self._lock():
+            with self._lock(readonly=True):
                 return Meta.from_file(path)
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError):
             return Meta()
 
     def _write_meta(self, *, branch: Optional[str] = None, **kwargs):
@@ -452,11 +457,11 @@ class LocalGitStore:
 
     def cache_read_file(self, filename: str, *, branch: Optional[str] = None) -> Optional[bytes]:
         path = self.cache_get_path(filename, branch=branch)
-        with self._lock():
+        with self._lock(readonly=True):
             try:
                 with open(path, "rb") as f:
                     return f.read()
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 return None
 
     def cache_write_file(self, filename: str, data: bytes, *, branch: Optional[str] = None):
