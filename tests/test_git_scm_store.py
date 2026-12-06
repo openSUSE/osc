@@ -402,6 +402,23 @@ class TestGitStoreProject(unittest.TestCase):
         finally:
             os.chmod(parent_git_dir, 0o755)
 
+    def test_pkg_with_unreadable_parent_manifest(self):
+        parent_path = os.path.join(self.tmpdir, "unreadable_parent_repo")
+        self._git_init(parent_path)
+        manifest_path = os.path.join(parent_path, "_manifest")
+        with open(manifest_path, "w", encoding="utf-8"):
+            pass
+        pkg_path = os.path.join(parent_path, "pkg")
+        self._git_init(pkg_path)
+
+        os.chmod(manifest_path, 0o000)
+        try:
+            store = GitStore(pkg_path, check=False)
+            self.assertIsNone(store.project)
+            self.assertIsNone(store.apiurl)
+        finally:
+            os.chmod(manifest_path, 0o644)
+
     def test_read_meta_readonly_git_dir(self):
         prj_path = os.path.join(self.tmpdir, "readonly_meta_project")
         self._git_init(prj_path)

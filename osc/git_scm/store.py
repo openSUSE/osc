@@ -43,14 +43,19 @@ class Meta(BaseModel):
 
 
 class Lock:
-    def __init__(self, path: str):
+    def __init__(self, path: str, *, readonly: bool = False):
         self.path = os.path.abspath(path)
+        self.readonly = readonly
         self.handle = None
 
     def __enter__(self):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self.handle = open(self.path, "w")
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            self.handle = open(self.path, "w")
+            fcntl.flock(self.handle, fcntl.LOCK_EX)
+        except PermissionError:
+            if not self.readonly:
+                raise
 
     def __exit__(self, type, value, traceback):
         if self.handle:
@@ -165,26 +170,20 @@ class LocalGitStore:
 
         for fn in project_files:
             path = os.path.join(self._git.topdir, fn)
-            try:
-                if os.path.exists(path):
-                    self._type = "project"
-                    break
-            except OSError:
-                pass
+            if os.path.exists(path):
+                self._type = "project"
+                break
 
         if self.type == "project":
             manifest_path = os.path.join(self._git.topdir, "_manifest")
             subdirs_path = os.path.join(self._git.topdir, "_subdirs")
 
-            try:
-                if os.path.exists(manifest_path):
-                    self.manifest = Manifest.from_file(manifest_path)
-                elif os.path.exists(subdirs_path):
-                    self.manifest = Subdirs.from_file(subdirs_path)
-                else:
-                    # empty manifest considers all top-level directories as packages
-                    self.manifest = Manifest({})
-            except (OSError, oscerr.OscBaseError):
+            if os.path.exists(manifest_path):
+                self.manifest = Manifest.from_file(manifest_path)
+            elif os.path.exists(subdirs_path):
+                self.manifest = Subdirs.from_file(subdirs_path)
+            else:
+                # empty manifest considers all top-level directories as packages
                 self.manifest = Manifest({})
 
             if self._git.topdir != self.abspath:
@@ -201,7 +200,7 @@ class LocalGitStore:
                     store = Store(os.path.join(self.topdir, ".."))
                     store.assert_is_project()
                     self.project_store = store
-                except (oscerr.NoWorkingCopy, OSError):
+                except (oscerr.NoWorkingCopy, PermissionError):
                     pass
 
             if not self.project_store:
@@ -210,7 +209,7 @@ class LocalGitStore:
                     store = GitStore(os.path.join(self.topdir, ".."), check=False)
                     if store.type == "project":
                         self.project_store = store
-                except (oscerr.NoWorkingCopy, OSError):
+                except (oscerr.NoWorkingCopy, PermissionError):
                     pass
 
         elif self.type == "project":
@@ -219,7 +218,7 @@ class LocalGitStore:
                 store = Store(self.topdir)
                 store.assert_is_project()
                 self.project_store = store
-            except (oscerr.NoWorkingCopy, OSError):
+            except (oscerr.NoWorkingCopy, PermissionError):
                 pass
 
     @property
@@ -245,8 +244,8 @@ class LocalGitStore:
         result = os.path.join(result, branch, *path)
         return result
 
-    def _lock(self):
-        return Lock(self._get_path([".lock"]))
+    def _lock(self, *, readonly: bool = False):
+        return Lock(self._get_path([".lock"]), readonly=readonly)
 
     def _delete_meta(self, *, branch: Optional[str] = None):
         path = self._get_path(["meta.json"], branch=branch)
@@ -258,14 +257,9 @@ class LocalGitStore:
     def _read_meta(self, *, branch: Optional[str] = None) -> Meta:
         path = self._get_path(["meta.json"], branch=branch)
         try:
-            with self._lock():
+            with self._lock(readonly=True):
                 return Meta.from_file(path)
-        except PermissionError:
-            try:
-                return Meta.from_file(path)
-            except (FileNotFoundError, PermissionError):
-                return Meta()
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError):
             return Meta()
 
     def _write_meta(self, *, branch: Optional[str] = None, **kwargs):
@@ -463,14 +457,7 @@ class LocalGitStore:
 
     def cache_read_file(self, filename: str, *, branch: Optional[str] = None) -> Optional[bytes]:
         path = self.cache_get_path(filename, branch=branch)
-        try:
-            with self._lock():
-                try:
-                    with open(path, "rb") as f:
-                        return f.read()
-                except FileNotFoundError:
-                    return None
-        except PermissionError:
+        with self._lock(readonly=True):
             try:
                 with open(path, "rb") as f:
                     return f.read()
@@ -601,12 +588,9 @@ class GitStore(LocalGitStore):
         # project.build file in the project
         if result is None and self.is_project and field_name == "project":
             path = os.path.join(self.topdir, "project.build")
-            try:
-                if os.path.exists(path):
-                    with open(path, "r", encoding="utf-8") as f:
-                        result = f.read().strip() or None
-            except OSError:
-                pass
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    result = f.read().strip() or None
 
         # package = directory name; package must be part of a project checkout
         if result is None and self.is_package and self.project_store is not None and field_name == "package":
