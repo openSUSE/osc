@@ -749,8 +749,13 @@ class Osc(cmdln.Cmdln):
     def modified_wc_dialog(self, package):
         from .core import raw_input
 
-        modified = [i for i in package.filenamelist if package.status(i) != " " and package.status(i) != "?"]
-        if len(modified) > 0:
+        if package.is_git_store:
+            has_modifications = package.store._git.has_changes
+        else:
+            modified = [i for i in package.filenamelist if package.status(i) != " " and package.status(i) != "?"]
+            has_modifications = len(modified) > 0
+
+        if has_modifications:
             print("Your working copy has local modifications.")
             repl = raw_input("Proceed without committing the local changes? (y|N) ")
             if repl != "y":
@@ -2068,6 +2073,7 @@ class Osc(cmdln.Cmdln):
 
         apiurl = self.get_api_url()
 
+        p = None
         if len(args) < 2 and is_project_dir(Path.cwd()):
             if opts.diff:
                 raise oscerr.WrongOptions('\'--diff\' is not supported in a project working copy')
@@ -2234,6 +2240,23 @@ Please submit there instead, or use --nodevelproject to force direct submission.
                     # the submit target is not link target. use merged md5sum references to
                     # avoid not mergable sources when multiple request from same source get created.
                     rev = root.get('srcmd5')
+
+            if p is not None and p.is_git_store and root.find("entry[@name='_scmsync.obsinfo']") is not None:
+                from .obs_api.scmsync_obsinfo import ScmsyncObsinfo
+
+                try:
+                    scmsync_obsinfo = ScmsyncObsinfo.from_api(apiurl, src_project, src_package, rev=rev)
+                except oscerr.NotFoundAPIError:
+                    scmsync_obsinfo = None
+
+                if scmsync_obsinfo is not None:
+                    git_head = p.store._git.get_branch_head()
+                    if scmsync_obsinfo.commit != git_head:
+                        sys.exit(
+                            f"OBS is not synced to the current git version yet "
+                            f"(OBS: {scmsync_obsinfo.commit}, git: {git_head}).\n"
+                            f"Wait for gitsync to finish or pass -r {rev} to submit the current OBS revision."
+                        )
 
         rdiff = None
         if opts.diff or not opts.message:
