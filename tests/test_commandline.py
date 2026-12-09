@@ -859,5 +859,116 @@ class TestChangeRequestStateCanFail(unittest.TestCase):
                 change_request_state("https://api", "1", "superseded")
 
 
+class TestSubmitRequestGitSync(unittest.TestCase):
+    """Regression tests for openSUSE/osc#2251: check git sync in osc sr."""
+
+    def test_modified_wc_dialog_git_store_prompts_and_aborts(self):
+        from osc.commandline import Osc
+        from osc.oscerr import UserAbort
+
+        cmd = Osc()
+        pkg = unittest.mock.MagicMock()
+        pkg.is_git_store = True
+        pkg.store._git.has_changes = True
+
+        with unittest.mock.patch("osc.core.raw_input", return_value="n"):
+            with self.assertRaises(UserAbort):
+                cmd.modified_wc_dialog(pkg)
+
+    def test_submitrequest_aborts_when_obs_not_synced_to_git_head(self):
+        import io
+        from osc.commandline import Osc
+
+        cmd = Osc()
+        cmd.get_api_url = unittest.mock.MagicMock(return_value="https://api.opensuse.org")
+        cmd._process_project_name = unittest.mock.MagicMock(side_effect=lambda x: x)
+
+        opts = argparse.Namespace(
+            cleanup=False,
+            no_cleanup=False,
+            no_update=False,
+            message="test",
+            file=None,
+            supersede=None,
+            diff=False,
+            yes=True,
+            nodevelproject=True,
+            revision=None,
+            separate_requests=False,
+            update_link=False,
+        )
+
+        mock_pkg = unittest.mock.MagicMock()
+        mock_pkg.prjname = "home:user:branches:openSUSE:Factory"
+        mock_pkg.name = "mypkg"
+        mock_pkg.apiurl = "https://api.opensuse.org"
+        mock_pkg.is_git_store = True
+        mock_pkg.islink.return_value = False
+        mock_pkg.store._git.get_branch_head.return_value = "b" * 40
+
+        dir_xml = (
+            b'<directory name="mypkg" rev="5" srcmd5="abc">'
+            b'<entry name="_scmsync.obsinfo" md5="123" size="100" mtime="1"/>'
+            b"</directory>"
+        )
+
+        mock_obsinfo = unittest.mock.MagicMock()
+        mock_obsinfo.commit = "a" * 40
+
+        with unittest.mock.patch("osc.commandline.Path.cwd", return_value=unittest.mock.MagicMock()), \
+             unittest.mock.patch("osc.core.is_project_dir", return_value=False), \
+             unittest.mock.patch("osc.core.Package", return_value=mock_pkg), \
+             unittest.mock.patch("osc.core.http_GET", side_effect=lambda *a, **kw: io.BytesIO(dir_xml)), \
+             unittest.mock.patch("osc.obs_api.scmsync_obsinfo.ScmsyncObsinfo.from_api", return_value=mock_obsinfo):
+            with self.assertRaises(SystemExit) as ctx:
+                cmd.do_submitrequest("sr", opts, "openSUSE:Factory")
+
+        self.assertIn("OBS is not synced to the current git version yet", str(ctx.exception))
+
+    def test_submitrequest_skips_sync_check_when_revision_given(self):
+        import io
+        from osc.commandline import Osc
+
+        cmd = Osc()
+        cmd.get_api_url = unittest.mock.MagicMock(return_value="https://api.opensuse.org")
+        cmd._process_project_name = unittest.mock.MagicMock(side_effect=lambda x: x)
+
+        opts = argparse.Namespace(
+            cleanup=False,
+            no_cleanup=False,
+            no_update=False,
+            message="test",
+            file=None,
+            supersede=None,
+            diff=True,
+            no_pager=True,
+            yes=True,
+            nodevelproject=True,
+            revision="4",
+            separate_requests=False,
+            update_link=False,
+        )
+
+        mock_pkg = unittest.mock.MagicMock()
+        mock_pkg.prjname = "home:user:branches:openSUSE:Factory"
+        mock_pkg.name = "mypkg"
+        mock_pkg.apiurl = "https://api.opensuse.org"
+        mock_pkg.is_git_store = True
+        mock_pkg.islink.return_value = False
+
+        dir_xml = b'<directory name="mypkg" rev="5" srcmd5="abc"/>'
+
+        with unittest.mock.patch("osc.commandline.Path.cwd", return_value=unittest.mock.MagicMock()), \
+             unittest.mock.patch("osc.core.is_project_dir", return_value=False), \
+             unittest.mock.patch("osc.core.Package", return_value=mock_pkg), \
+             unittest.mock.patch("osc.core.http_GET", side_effect=lambda *a, **kw: io.BytesIO(dir_xml)), \
+             unittest.mock.patch("osc.core.server_diff", return_value=b""), \
+             unittest.mock.patch("osc.obs_api.scmsync_obsinfo.ScmsyncObsinfo.from_api") as mock_from_api, \
+             unittest.mock.patch("sys.stdout", new_callable=lambda: unittest.mock.MagicMock(buffer=io.BytesIO())):
+            cmd.do_submitrequest("sr", opts, "openSUSE:Factory")
+
+        mock_from_api.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
