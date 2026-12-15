@@ -859,5 +859,75 @@ class TestChangeRequestStateCanFail(unittest.TestCase):
                 change_request_state("https://api", "1", "superseded")
 
 
+class TestRdiffIgnoredGitFiles(unittest.TestCase):
+    """Regression tests for openSUSE/osc#2240: ignore internal Git-workflow files in osc rdiff."""
+
+    def test_filter_diff_files_removes_unified_sections(self):
+        from osc.core import filter_diff_files
+
+        diff = (
+            b"Index: _scmsync.obsinfo\n"
+            b"===================================================================\n"
+            b"--- _scmsync.obsinfo (revision 16)\n"
+            b"+++ _scmsync.obsinfo (revision 6)\n"
+            b"@@ -1 +1 @@\n"
+            b"-url: a\n"
+            b"+url: b\n"
+            b"Index: build.specials.obscpio\n"
+            b"===================================================================\n"
+            b"Binary files build.specials.obscpio differ\n"
+            b"Index: foo.spec\n"
+            b"===================================================================\n"
+            b"--- foo.spec\n"
+            b"+++ foo.spec\n"
+            b"@@ -1 +1 @@\n"
+            b"-Version: 1\n"
+            b"+Version: 2\n"
+        )
+        filtered = filter_diff_files(diff, {b"_scmsync.obsinfo", b"build.specials.obscpio"})
+        self.assertNotIn(b"_scmsync.obsinfo", filtered)
+        self.assertNotIn(b"build.specials.obscpio", filtered)
+        self.assertIn(b"Index: foo.spec", filtered)
+        self.assertIn(b"+Version: 2", filtered)
+
+    def test_do_rdiff_ignores_internal_git_files(self):
+        import io
+        from osc.commandline import Osc
+
+        cmd = Osc()
+        cmd.get_api_url = unittest.mock.MagicMock(return_value="https://api.opensuse.org")
+        opts = argparse.Namespace(
+            meta=False,
+            unexpand=False,
+            change=None,
+            revision=None,
+            plain=False,
+            missingok=False,
+            issues_only=False,
+            xml=False,
+            no_pager=True,
+        )
+        raw_diff = (
+            b"Index: _scmsync.obsinfo\n"
+            b"===================================================================\n"
+            b"+commit: abc\n"
+            b"Index: pkg.spec\n"
+            b"===================================================================\n"
+            b"+Release: 2\n"
+        )
+        stdout_buf = io.BytesIO()
+        mock_stdout = unittest.mock.MagicMock(buffer=stdout_buf)
+
+        with unittest.mock.patch("osc.commandline.Path.cwd", return_value=unittest.mock.MagicMock()), \
+             unittest.mock.patch("osc.core.server_diff", return_value=raw_diff), \
+             unittest.mock.patch("osc.core.highlight_diff", side_effect=lambda d: d), \
+             unittest.mock.patch("sys.stdout", mock_stdout):
+            cmd.do_rdiff("rdiff", opts, "prj1", "pkg1", "prj2")
+
+        output = stdout_buf.getvalue()
+        self.assertNotIn(b"_scmsync.obsinfo", output)
+        self.assertIn(b"Index: pkg.spec", output)
+
+
 if __name__ == "__main__":
     unittest.main()

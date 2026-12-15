@@ -4967,6 +4967,7 @@ Please submit there instead, or use --nodevelproject to force direct submission.
         """
 
         from .core import decode_it
+        from .core import filter_diff_files
         from .core import highlight_diff
         from .core import parseRevisionOption
         from .core import run_pager
@@ -5026,6 +5027,9 @@ Please submit there instead, or use --nodevelproject to force direct submission.
         if opts.issues_only:
             print(decode_it(rdiff))
             return
+
+        if isinstance(rdiff, bytes):
+            rdiff = filter_diff_files(rdiff, {b"_scmsync.obsinfo", b"build.specials.obscpio"})
 
         hldiff = highlight_diff(rdiff)
         if opts.no_pager:

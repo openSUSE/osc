@@ -2042,6 +2042,25 @@ def highlight_diff(diff):
     return diff
 
 
+def filter_diff_files(diff: bytes, ignored_files: set) -> bytes:
+    """Remove diff sections whose file header matches any name in ignored_files."""
+    if not diff or not ignored_files:
+        return diff
+
+    result = []
+    skip = False
+    for line in diff.splitlines(keepends=True):
+        if line.startswith(b"Index: "):
+            filename = line[len(b"Index: "):].strip()
+            skip = filename in ignored_files
+        elif line.startswith(b"++++++ "):
+            filename = line[len(b"++++++ "):].rstrip(b":\r\n ")
+            skip = filename in ignored_files
+        if not skip:
+            result.append(line)
+    return b"".join(result)
+
+
 def run_editor(filename):
     cmd = _editor_command()
     cmd.append(filename)
