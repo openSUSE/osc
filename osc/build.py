@@ -225,7 +225,7 @@ BUILD_TYPES: List[BuildType] = [
         recipes=["*.spec"],
         package_suffix="rpm",
         binary_packages_paths=["RPMS/**/*.rpm"],
-        source_packages_paths=["SRPMS/**/*.src.rpm"],
+        source_packages_paths=["SRPMS/**/*.rpm"],
         prefer_packages_paths=["**/*.rpm"],
         prefer_packages_exclude_paths=["*.src.rpm", "*.nosrc.rpm", "*.patch.rpm", "*.delta.rpm"],
     ),
