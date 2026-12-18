@@ -112,6 +112,8 @@ class ObfuscatedConfigFileCredentialsManager(PlaintextConfigFileCredentialsManag
         else:
             passwd = super().get_password(url, user, apiurl=apiurl)
         password = self.decode_password(passwd)
+        if password is None:
+            return None
         return conf.Password(password)
 
     def set_password(self, url, user, password):
