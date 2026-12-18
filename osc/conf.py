@@ -116,6 +116,14 @@ class Password(collections.UserString):
             return result
         return self._data
 
+    def __bool__(self):
+        data = self.data
+        return bool(data)
+
+    def __len__(self):
+        data = self.data
+        return 0 if data is None else len(data)
+
     def __format__(self, format_spec):
         if format_spec.endswith("s"):
             return f"{self.__str__():{format_spec}}"
