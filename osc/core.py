@@ -2210,6 +2210,64 @@ def create_maintenance_request(
     return r
 
 
+def _predict_maintenance_target_package(apiurl: str, src_project: str, src_package: str) -> str:
+    """Predict the release package name OBS derives for a maintenance_incident."""
+    from . import obs_api
+
+    try:
+        files_xml = show_files_meta(apiurl, src_project, src_package)
+        root = xml_fromstring(files_xml)
+        linkinfo = root.find("linkinfo")
+        if linkinfo is not None and linkinfo.get("package"):
+            return linkinfo.get("package")
+    except HTTPError:
+        pass
+
+    try:
+        pkg = obs_api.Package.from_api(apiurl, src_project, src_package)
+        if pkg.releasename:
+            return pkg.releasename.split(".")[0]
+    except HTTPError:
+        pass
+
+    return src_package
+
+
+def _validate_maintenance_target_package(
+    apiurl: str,
+    src_project: str,
+    src_package: Optional[str],
+    dst_project: Optional[str],
+    dst_package: Optional[str],
+) -> None:
+    """Abort before creating a maintenance_incident if OBS would derive the wrong package name."""
+    if not src_package:
+        return
+
+    predicted = _predict_maintenance_target_package(apiurl, src_project, src_package)
+    if dst_package and predicted != dst_package:
+        incident_pkg = f"{predicted}.{dst_project.replace(':', '_')}" if dst_project else predicted
+        raise oscerr.APIError(
+            f"Maintenance incident request for '{src_project}/{src_package}' cannot target "
+            f"package '{dst_package}' because OBS derives the release package name from "
+            f"a _link or <releasename> in package _meta (predicted: '{predicted}', "
+            f"incident package: '{incident_pkg}'). "
+            f"Add <releasename>{dst_package}</releasename> to '{src_project}/{src_package}' _meta "
+            f"and retry."
+        )
+
+    if not dst_package and dst_project:
+        suffix = f".{dst_project.replace(':', '_')}"
+        if predicted.endswith(suffix):
+            expected = predicted[: -len(suffix)]
+            raise oscerr.APIError(
+                f"Maintenance incident request for '{src_project}/{src_package}' would produce "
+                f"a double-suffixed incident package '{predicted}{suffix}'. "
+                f"Add <releasename>{expected}</releasename> to '{src_project}/{src_package}' _meta "
+                f"and retry."
+            )
+
+
 def create_submit_request(
     apiurl: str,
     src_project: str,
@@ -2249,6 +2307,9 @@ def create_submit_request(
         new_req = req.cmd_create(apiurl)
     except HTTPError as e:
         if e.hdrs.get('X-Opensuse-Errorcode') == "submit_request_rejected":
+            _validate_maintenance_target_package(
+                apiurl, src_project, src_package, dst_project, dst_package
+            )
             print('WARNING: As the project is in maintenance, a maintenance incident request is')
             print('WARNING: being created (instead of a regular submit request). If this is not your')
             print('WARNING: intention please revoke it to avoid unnecessary work for all involved parties.')
