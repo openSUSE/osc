@@ -8429,9 +8429,6 @@ Please submit there instead, or use --nodevelproject to force direct submission.
             print(mergeservice(apiurl, project, package))
             return
 
-        store = osc_store.get_store(Path.cwd(), print_warnings=True)
-        store.assert_is_package()
-
         if command in (
             "runall",
             "ra",
@@ -8445,7 +8442,7 @@ Please submit there instead, or use --nodevelproject to force direct submission.
             "dr",
             "r",
         ):
-            if command  in ("localrun", "lr"):
+            if command in ("localrun", "lr"):
                 mode = "local"
             elif command in ("precommit"):
                 mode = "trylocal"
@@ -8456,8 +8453,26 @@ Please submit there instead, or use --nodevelproject to force direct submission.
             elif command in ("runall", "ra"):
                 mode = "all"
 
-        p = Package(".")
-        return p.run_source_services(mode, singleservice, opts.verbose)
+        try:
+            store = osc_store.get_store(Path.cwd(), print_warnings=True)
+            store.assert_is_package()
+            p = Package(".")
+            return p.run_source_services(mode, singleservice, opts.verbose)
+        except oscerr.NoWorkingCopy:
+            if not os.path.exists("_service"):
+                raise
+            from .obs_scm.serviceinfo import Serviceinfo
+
+            cwd = os.getcwd()
+            si = Serviceinfo()
+            try:
+                service = xml_parse(os.path.join(cwd, "_service")).getroot()
+            except ET.ParseError as v:
+                line, column = v.position
+                print(f"XML error in _service file on line {line}, column {column}")
+                sys.exit(1)
+            si.read(service)
+            return si.execute(cwd, mode, singleservice, opts.verbose)
 
     @cmdln.option('-a', '--arch', metavar='ARCH',
                         help='trigger rebuilds for a specific architecture')

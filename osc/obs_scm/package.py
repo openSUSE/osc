@@ -204,7 +204,7 @@ class Package:
     @skip_if_git(result=[])
     def wc_check(self):
         dirty_files = []
-        if self.scm_url:
+        if self.scm_url or self.is_git_store:
             return dirty_files
         for fname in self.filenamelist:
             if not self.store.sources_is_file(fname) and fname not in self.skipped:
@@ -1671,23 +1671,25 @@ rev: %s
         print(f'At revision {self.rev}.')
 
     def run_source_services(self, mode=None, singleservice=None, verbose=None):
-        if self.name.startswith("_"):
+        if self.name and self.name.startswith("_"):
             return 0
         curdir = os.getcwd()
         os.chdir(self.absdir)  # e.g. /usr/lib/obs/service/verify_file fails if not inside the project dir.
-        si = Serviceinfo()
-        if os.path.exists('_service'):
-            try:
-                service = xml_parse(os.path.join(self.absdir, '_service')).getroot()
-            except ET.ParseError as v:
-                line, column = v.position
-                print(f'XML error in _service file on line {line}, column {column}')
-                sys.exit(1)
-            si.read(service)
-        si.getProjectGlobalServices(self.apiurl, self.prjname, self.name)
-        r = si.execute(self.absdir, mode, singleservice, verbose)
-        os.chdir(curdir)
-        return r
+        try:
+            si = Serviceinfo()
+            if os.path.exists('_service'):
+                try:
+                    service = xml_parse(os.path.join(self.absdir, '_service')).getroot()
+                except ET.ParseError as v:
+                    line, column = v.position
+                    print(f'XML error in _service file on line {line}, column {column}')
+                    sys.exit(1)
+                si.read(service)
+            if self.apiurl and self.prjname and self.name:
+                si.getProjectGlobalServices(self.apiurl, self.prjname, self.name)
+            return si.execute(self.absdir, mode, singleservice, verbose)
+        finally:
+            os.chdir(curdir)
 
     @fail_if_git()
     def revert(self, filename):
