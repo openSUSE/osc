@@ -176,6 +176,33 @@ class Git:
 
     # BRANCHES
 
+    def list_local_branches(self) -> List[str]:
+        """Return local branch names without remote-tracking refs or tags."""
+        return self._run_git(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/"]).splitlines()
+
+    def matches_origin(self, *repo_urls: str) -> bool:
+        """Compare the repository host and path across SSH and HTTPS remotes."""
+        if not self.git_dir:
+            return False
+        try:
+            origin = self._run_git(["remote", "get-url", "origin"], mute_stderr=True)
+        except subprocess.CalledProcessError:
+            return False
+
+        def identity(url):
+            parsed = self.urlparse(url)
+            path = parsed.path.strip("/")
+            if path.endswith(".git"):
+                path = path[:-4]
+            return parsed.hostname, parsed.port, path
+
+        try:
+            local = identity(origin)
+            return any(local == identity(url) for url in repo_urls)
+        except ValueError:
+            # A malformed local URL should not prevent displaying remote info.
+            return False
+
     @property
     def current_branch(self) -> Optional[str]:
         try:
